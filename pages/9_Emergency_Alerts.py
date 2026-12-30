@@ -199,7 +199,7 @@ with tab_admin:
             st.subheader("Send on WhatsApp")
             st.caption("Enter each doctor's mobile number once. Tap a button and WhatsApp opens "
                        "with the alert already typed. Press send in WhatsApp.")
-            APP_LINK = "https://er-wait-optimizer.streamlit.app/Emergency_Alerts"
+            APP_LINK = "https://er-wait-optimizer-v2.streamlit.app/alerts"
             text = (f"EMERGENCY ({level_a}): {msg_a}. Please reply with your arrival time here: "
                     + APP_LINK)
             for i, dname in enumerate(DOCTORS):
