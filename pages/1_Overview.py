@@ -11,20 +11,6 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-with st.sidebar:
-    st.title("🏥 ER Optimizer")
-    st.caption("Pragyan AI Hackathon")
-    st.divider()
-    st.markdown("**📅 Data Period**")
-    st.info("April 2023 – October 2024\n\n18 months of ER records")
-    st.divider()
-    st.markdown("**📊 Quick Stats**")
-    st.metric("Total Patients", "9,216")
-    st.metric("Avg Wait Time", "35.3 mins")
-    st.metric("Critical Cases/Day", "1.2")
-    st.metric("Shortage Slots", "137")
-    st.divider()
-    st.caption("Use the menu above to navigate pages")
 
 @st.cache_data
 def load_data():

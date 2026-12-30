@@ -1,188 +1,98 @@
-import streamlit as st
-import pandas as pd
-import sqlite3
+import os
 import pickle
-import plotly.express as px
+import sqlite3
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
 
-st.set_page_config(
-    page_title="ML Predictor — ER Optimizer",
-    page_icon="🤖",
-    layout="wide",
-    initial_sidebar_state="expanded"
-)
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, "..")
 
-with st.sidebar:
-    st.title("🏥 ER Optimizer")
-    st.caption("Pragyan AI Hackathon")
-    st.divider()
-    st.markdown("**📅 Data Period**")
-    st.info("April 2023 – October 2024\n\n18 months of ER records")
-    st.divider()
-    st.markdown("**📊 Quick Stats**")
-    st.metric("Total Patients", "9,216")
-    st.metric("Avg Wait Time", "35.3 mins")
-    st.metric("Critical Cases/Day", "1.2")
-    st.metric("Shortage Slots", "137")
-    st.divider()
-    st.caption("Use the menu above to navigate pages")
-
-@st.cache_data
-def load_data():
-    conn = sqlite3.connect('er_admissions.db')
-    df = pd.read_sql_query("SELECT * FROM er_admissions", conn)
-    conn.close()
-    return df
 
 @st.cache_resource
 def load_models():
-    lr = pickle.load(open('wait_model.pkl', 'rb'))
-    rf = pickle.load(open('risk_model.pkl', 'rb'))
+    lr = pickle.load(open(os.path.join(ROOT, "wait_model.pkl"), "rb"))
+    rf = pickle.load(open(os.path.join(ROOT, "risk_model.pkl"), "rb"))
     return lr, rf
 
-df = load_data()
+
+@st.cache_data
+def avg_wait():
+    try:
+        con = sqlite3.connect(os.path.join(ROOT, "er_admissions.db"))
+        v = pd.read_sql("SELECT AVG(Wait_Minutes) AS a FROM er_admissions", con)["a"][0]
+        con.close()
+        return float(v)
+    except Exception:
+        return 35.3
+
+
 lr_model, rf_model = load_models()
-AVG_WAIT = 35.3
+AVG = avg_wait()
+COLS = ["Hour_Of_Day", "Day_Num", "Triage_Score", "Age"]
+DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+TRIAGE = {1: "1 · Life-threatening", 2: "2 · Very urgent", 3: "3 · Urgent",
+          4: "4 · Minor", 5: "5 · Non-urgent"}
 
-st.title("🤖 ML Predictor — Predict Wait Time For Any Scenario")
-st.markdown("**Model:** Linear Regression + Risk Classifier | **Trained on:** 9,216 patient records | **Period:** April 2023 – October 2024")
-st.divider()
 
-# ── MODEL INFO ─────────────────────────────────────────────────────
-st.markdown("### 🧠 About The Model")
-st.caption("How our ML model works and what it was trained on")
+def predict(h, d, t, a):
+    x = pd.DataFrame([[h, d, t, a]], columns=COLS)
+    return max(0.0, float(lr_model.predict(x)[0])), int(rf_model.predict(x)[0])
 
-m1, m2, m3, m4 = st.columns(4)
-m1.info("**Model Type**\n\nLinear Regression\n\nPredicts wait time\nin minutes")
-m2.info("**Training Data**\n\n9,216 patient\nrecords\n\nApr 2023 – Oct 2024")
-m3.info("**Input Features**\n\nHour of day\nDay of week\nTriage score\nPatient age")
-m4.info("**Output**\n\nPredicted wait\ntime (mins)\n\n+ HIGH/LOW\nrisk label")
 
-st.divider()
+st.title("🤖 Wait-Time Predictor")
+st.caption("Pick a situation and see the expected wait.")
 
-# ── PREDICTOR ──────────────────────────────────────────────────────
-st.markdown("### 🔮 Try The Predictor — Select Any Scenario")
-st.caption("Select a specific hour, day, triage severity, and patient age to predict expected wait time and risk level")
+c1, c2, c3, c4 = st.columns(4)
+day = c1.selectbox("Day", DAYS, index=4)
+hour = c2.selectbox("Hour", list(range(24)), index=22, format_func=lambda h: f"{h:02d}:00")
+triage = c3.selectbox("Severity", list(TRIAGE), format_func=lambda t: TRIAGE[t], index=1)
+age = c4.slider("Age", 1, 100, 45)
 
-col_m1, col_m2, col_m3, col_m4 = st.columns(4)
-with col_m1:
-    pred_hour = st.selectbox(
-        "🕐 Hour of Day",
-        list(range(24)),
-        format_func=lambda x: f"{x}:00 {'AM' if x < 12 else 'PM'} {'(Midnight)' if x==0 else '(Noon)' if x==12 else ''}",
-        index=22
-    )
-with col_m2:
-    pred_day = st.selectbox(
-        "📅 Day of Week",
-        ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'],
-        index=4
-    )
-    day_map = {'Monday':0,'Tuesday':1,'Wednesday':2,'Thursday':3,
-               'Friday':4,'Saturday':5,'Sunday':6}
-    pred_day_num = day_map[pred_day]
-with col_m3:
-    pred_triage = st.selectbox(
-        "⚠️ Triage Severity",
-        [1,2,3,4,5],
-        format_func=lambda x: {
-            1:'Score 1 — Life-Threatening',
-            2:'Score 2 — Very Urgent',
-            3:'Score 3 — Urgent',
-            4:'Score 4 — Minor',
-            5:'Score 5 — Non-Urgent'
-        }[x]
-    )
-with col_m4:
-    pred_age = st.slider("👤 Patient Age", 1, 100, 45)
+wait, risk = predict(hour, DAYS.index(day), triage, age)
+diff = wait - AVG
+high = risk == 1
+bg = "linear-gradient(135deg,#E0566B,#F28B82)" if high else "linear-gradient(135deg,#3FAE8C,#7CD3B5)"
+label = "HIGH RISK" if high else "LOW RISK"
+note = f"{abs(diff):.1f} min {'above' if diff > 0 else 'below'} the average ({AVG:.1f} min)"
 
-sample = pd.DataFrame(
-    [[pred_hour, pred_day_num, pred_triage, pred_age]],
-    columns=['Hour_Of_Day','Day_Num','Triage_Score','Age']
-)
-pred_wait = max(0, lr_model.predict(sample)[0])
-pred_risk = rf_model.predict(sample)[0]
-diff      = pred_wait - AVG_WAIT
+st.markdown(f"""
+<div class="result" style="background:{bg};">
+  <div class="sub">Expected wait</div>
+  <div class="big">{wait:.0f} min</div>
+  <div class="sub">{note}</div>
+  <div class="pill">{label}</div>
+</div>
+""", unsafe_allow_html=True)
 
-st.divider()
-st.markdown("### 📊 Prediction Result")
-st.caption(f"Scenario: {pred_day} at {pred_hour}:00 {'AM' if pred_hour < 12 else 'PM'} · Triage Score {pred_triage} · Age {pred_age}")
+pct = min(100, wait / 60 * 100)
+st.markdown(f"""
+<div class="bar"><div style="width:{pct:.0f}%; background:{'#E0566B' if high else '#3FAE8C'};"></div></div>
+<div style="display:flex; justify-content:space-between; color:#494D5F; font-size:.85rem; margin-top:4px;">
+<span>0 min</span><span>60 min</span></div>
+""", unsafe_allow_html=True)
 
-r1, r2, r3, r4 = st.columns(4)
-r1.metric(
-    "⏱️ Predicted Wait Time",
-    f"{pred_wait:.1f} mins",
-    help="Predicted time from check-in to doctor assignment for this scenario"
-)
-r2.metric(
-    "📊 vs 18-Month Average",
-    f"{pred_wait:.1f} mins",
-    delta=f"{diff:+.1f} mins vs avg of 35.3 mins",
-    delta_color="inverse"
-)
-r3.metric(
-    "⚠️ Triage Severity",
-    f"Score {pred_triage}",
-    help={1:'Life-Threatening',2:'Very Urgent',3:'Urgent',4:'Minor',5:'Non-Urgent'}[pred_triage]
-)
-r4.metric(
-    "🔴 Risk Level",
-    "HIGH RISK" if pred_risk == 1 else "LOW RISK",
-    help="HIGH = wait above 18-month average | LOW = wait within acceptable range"
-)
+tab1, tab2 = st.tabs(["By severity", "By hour of day"])
+with tab1:
+    xs = list(TRIAGE)
+    ys = [predict(hour, DAYS.index(day), t, age)[0] for t in xs]
+    fig = go.Figure(go.Bar(x=[TRIAGE[t] for t in xs], y=ys,
+                           marker_color=["#3498db" if t == triage else "#AED6F1" for t in xs],
+                           text=[f"{v:.0f}" for v in ys], textposition="outside"))
+    fig.add_hline(y=AVG, line_dash="dash", line_color="#494D5F")
+    fig.update_layout(height=340, plot_bgcolor="white", paper_bgcolor="rgba(0,0,0,0)",
+                      font=dict(color="#22243A"), margin=dict(t=20, b=20),
+                      yaxis_title="Predicted wait (min)", showlegend=False)
+    st.plotly_chart(fig)
+with tab2:
+    hs = list(range(24))
+    ys = [predict(h, DAYS.index(day), triage, age)[0] for h in hs]
+    fig = go.Figure(go.Scatter(x=[f"{h:02d}:00" for h in hs], y=ys, mode="lines+markers",
+                               line=dict(color="#3498db", width=3)))
+    fig.add_hline(y=AVG, line_dash="dash", line_color="#494D5F")
+    fig.update_layout(height=340, plot_bgcolor="white", paper_bgcolor="rgba(0,0,0,0)",
+                      font=dict(color="#22243A"), margin=dict(t=20, b=20),
+                      yaxis_title="Predicted wait (min)", showlegend=False)
+    st.plotly_chart(fig)
 
-if pred_risk == 1:
-    st.error(f"🔴 **HIGH RISK** — {pred_day} at {pred_hour}:00 {'AM' if pred_hour < 12 else 'PM'} with a Triage Score {pred_triage} patient aged {pred_age} is predicted to wait **{pred_wait:.1f} minutes** — **{abs(diff):.1f} mins ABOVE** the 18-month average of 35.3 mins. Immediate staffing attention recommended.")
-else:
-    st.success(f"🟢 **LOW RISK** — {pred_day} at {pred_hour}:00 {'AM' if pred_hour < 12 else 'PM'} with a Triage Score {pred_triage} patient aged {pred_age} is predicted to wait **{pred_wait:.1f} minutes** — **{abs(diff):.1f} mins {'ABOVE' if diff > 0 else 'BELOW'}** the 18-month average of 35.3 mins.")
-
-st.divider()
-
-# ── HOURLY PREDICTION CHART ────────────────────────────────────────
-st.markdown("### 📈 Predicted Wait Time — All Hours of the Day")
-st.caption(f"Showing predicted wait time for every hour on {pred_day} · Triage Score {pred_triage} · Age {pred_age} · Based on ML model trained on 9,216 records")
-
-hours = list(range(24))
-predictions = []
-for h in hours:
-    s = pd.DataFrame([[h, pred_day_num, pred_triage, pred_age]],
-                     columns=['Hour_Of_Day','Day_Num','Triage_Score','Age'])
-    predictions.append(max(0, lr_model.predict(s)[0]))
-
-pred_df = pd.DataFrame({
-    'Hour': [f"{h}:00" for h in hours],
-    'Predicted_Wait': predictions,
-    'Hour_Num': hours
-})
-
-fig = px.line(
-    pred_df, x='Hour', y='Predicted_Wait',
-    markers=True,
-    title=f"Predicted Wait Time for Every Hour — {pred_day} · Triage Score {pred_triage} · Age {pred_age}",
-    labels={'Predicted_Wait': 'Predicted Wait (mins)', 'Hour': 'Hour of Day'}
-)
-fig.add_hline(
-    y=AVG_WAIT, line_dash="dash",
-    line_color="red", line_width=2,
-    annotation_text="18-month avg: 35.3 mins",
-    annotation_position="top right"
-)
-fig.add_scatter(
-    x=[f"{pred_hour}:00"],
-    y=[pred_wait],
-    mode='markers',
-    marker=dict(size=14, color='red', symbol='star'),
-    name=f'Your scenario ({pred_hour}:00)',
-    hovertemplate=f'Selected: {pred_hour}:00<br>Predicted: {pred_wait:.1f} mins<extra></extra>'
-)
-fig.update_layout(
-    plot_bgcolor='white', paper_bgcolor='white',
-    height=400,
-    xaxis=dict(showgrid=False),
-    yaxis=dict(showgrid=True, gridcolor='#f3f4f6'),
-    margin=dict(t=60, b=40)
-)
-st.plotly_chart(fig, use_container_width=True)
-st.info("📌 Red dashed line = 18-month average (35.3 mins). Hours above the line = predicted to exceed average wait time. Red star = your selected scenario.")
-
-st.divider()
-st.caption("🤖 ML Predictor · ER Wait Time Optimizer · Apr 2023 – Oct 2024 · 9,216 records · Linear Regression + Risk Classifier")
+st.caption("Linear Regression for wait time and a Random Forest for the risk label, trained on 9,216 records. Dashed line = overall average.")
